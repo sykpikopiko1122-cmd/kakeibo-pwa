@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#2563eb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="description" content="取引を記録し、月ごとの収支や支出を確認できる家計簿アプリ">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <title>家計簿</title>
+  <script src="./vendor/dexie.min.js"></script>
+  <script src="./vendor/chart.umd.min.js"></script>
+  <script src="./vendor/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f3f6fb;
+      --card: #fff;
+      --text: #172033;
+      --muted: #697386;
+      --primary: #2563eb;
+      --primary-soft: #e9efff;
+      --danger: #dc2626;
+      --border: #dde3ed;
+      --green: #059669;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+      padding-bottom: calc(78px + env(safe-area-inset-bottom));
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255,255,255,.96);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+    }
+    .header-inner {
+      max-width: 980px;
+      margin: auto;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    h1 { margin: 0; font-size: 20px; }
+    .month-picker {
+      margin-left: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--card);
+      padding: 8px;
+      color: var(--text);
+      font-size: 15px;
+    }
+    main { max-width: 980px; margin: auto; padding: 16px; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 14px;
+      box-shadow: 0 3px 14px rgba(31,41,55,.04);
+    }
+    .card h2 { margin: 0 0 14px; font-size: 17px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+    input, select {
+      width: 100%;
+      min-height: 44px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: #fff;
+      color: var(--text);
+      padding: 10px 12px;
+      font-size: 16px;
+    }
+    button {
+      min-height: 44px;
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 14px;
+      background: var(--primary);
+      color: #fff;
+      font-weight: 700;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    button.secondary { background: var(--primary-soft); color: var(--primary); }
+    button.danger { background: #fee2e2; color: var(--danger); }
+    .actions { display: flex; gap: 8px; margin-top: 12px; }
+    .actions button { flex: 1; }
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0,1fr));
+      gap: 10px;
+    }
+    .metric {
+      border-radius: 12px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      padding: 14px;
+    }
+    .metric span { display: block; color: var(--muted); font-size: 13px; }
+    .metric strong { display: block; margin-top: 5px; font-size: 21px; }
+    .balance { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .balance span { color: #dbeafe; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 10px 8px; text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); background: #fafbfc; }
+    td.weekly-max { background: #fef3c7; color: #92400e; font-weight: 800; }
+    tr:last-child td { border-bottom: 0; }
+    .item-row {
+      display: grid;
+      grid-template-columns: minmax(110px,1fr) 150px 44px;
+      align-items: end;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .item-row button { background: #fee2e2; color: var(--danger); padding: 8px; }
+    .empty { color: var(--muted); text-align: center; padding: 22px 10px; }
+    .import-status { margin-top: 12px; color: var(--muted); font-size: 14px; white-space: pre-line; }
+    .import-status.error { color: var(--danger); }
+    .import-preview { margin-top: 12px; font-size: 14px; }
+    .list-item {
+      display: grid;
+      grid-template-columns: 80px 1fr auto;
+      gap: 8px;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding: 11px 0;
+    }
+    .list-item:last-child { border-bottom: 0; }
+    .list-item .category { color: var(--primary); font-size: 12px; font-weight: 700; }
+    .list-item .amount { text-align: right; font-weight: 800; }
+    .list-item .content { font-size: 14px; }
+    .list-item .date { color: var(--muted); font-size: 12px; }
+    .row-actions { display:flex; gap:5px; margin-top:5px; }
+    .row-actions button { min-height:32px; padding:5px 8px; font-size:12px; }
+    nav {
+      position: fixed;
+      z-index: 30;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: grid;
+      grid-template-columns: repeat(5,1fr);
+      background: rgba(255,255,255,.98);
+      border-top: 1px solid var(--border);
+      padding: 6px 4px env(safe-area-inset-bottom);
+    }
+    nav button {
+      min-height: 58px;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 2px;
+      font-size: 11px;
+    }
+    nav button.active { color: var(--primary); background: var(--primary-soft); }
+    nav button span { display:block; font-size:18px; line-height:20px; }
+    .chart-box { height: 280px; }
+    .chart-note { margin: -6px 0 12px; color: var(--muted); font-size: 12px; }
+    @media (max-width: 520px) {
+      main { padding: 10px; }
+      .grid { grid-template-columns: 1fr; }
+      .summary { grid-template-columns: 1fr 1fr; }
+      .item-row { grid-template-columns: minmax(100px,1fr) 120px 44px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <h1>家計簿</h1>
+      <input class="month-picker" id="monthPicker" type="month" aria-label="表示月">
+    </div>
+  </header>
+
+  <main>
+    <section class="view active" id="view-input">
+      <div class="card">
+        <h2 id="formTitle">取引を登録</h2>
+        <form id="transactionForm">
+          <input type="hidden" id="transactionId">
+          <div class="grid">
+            <label>日付<input id="date" type="date" required></label>
+            <label>区分
+              <select id="type" required>
+                <option value="variable">支出（変動費）</option>
+                <option value="income">収入</option>
+              </select>
+            </label>
+            <label id="categoryField">カテゴリー
+              <select id="category">
+                <option>食費</option><option>外食費</option><option>日用品</option>
+                <option>娯楽</option><option>交際費</option><option>美容</option>
+                <option>交通費</option><option>その他</option>
+              </select>
+            </label>
+            <label>金額（円）<input id="amount" type="number" min="0" step="1" inputmode="numeric" required></label>
+            <label style="grid-column:1/-1">内容<input id="content" type="text" maxlength="100" placeholder="例：セブンイレブン"></label>
+          </div>
+          <div class="actions">
+            <button type="submit">登録</button>
+            <button type="button" class="secondary" id="cancelEdit" hidden>キャンセル</button>
+          </div>
+        </form>
+      </div>
+      <div class="card">
+        <h2>今月の取引</h2>
+        <div id="transactionList"></div>
+      </div>
+      <div class="card">
+        <h2>Excelデータ移行</h2>
+        <p>月別シートの収入（D〜E列）・固定費（A〜B列）・明細（P〜S列）を読み込み、このブラウザー内のIndexedDBへ取り込みます。「来月以降」の明細は対象外です。</p>
+        <label>Excelファイル（.xlsx / .xls）
+          <input id="excelFile" type="file" accept=".xlsx,.xls,.xlsm">
+        </label>
+        <div id="excelImportStatus" class="import-status" role="status" aria-live="polite"></div>
+        <div id="excelImportPreview" class="import-preview" hidden></div>
+        <div class="actions">
+          <button type="button" id="importExcel" disabled>IndexedDBへ取り込む</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-variable">
+      <div class="card">
+        <h2>変動費（週別）</h2>
+        <div class="table-wrap" id="weeklyTable"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-fixed">
+      <div class="card">
+        <h2>固定費</h2>
+        <div id="fixedRows"></div>
+        <div class="actions">
+          <button type="button" class="secondary" id="addFixed">項目を追加</button>
+          <button type="button" id="copyFixed">前月からコピー</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-summary">
+      <div class="card">
+        <h2>収支</h2>
+        <div class="summary" id="summary"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-charts">
+      <div class="card">
+        <h2>カテゴリ別支出</h2>
+        <div class="chart-box"><canvas id="categoryChart"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>月別変動費推移</h2>
+        <p class="chart-note">平均線は表示中12か月の変動費の月平均です。固定費は含みません。</p>
+        <div class="chart-box"><canvas id="monthlyChart"></canvas></div>
+      </div>
+    </section>
+  </main>
+
+  <nav aria-label="メインメニュー">
+    <button class="active" data-view="input"><span>＋</span>入力</button>
+    <button data-view="variable"><span>▦</span>変動費</button>
+    <button data-view="fixed"><span>🏠</span>固定費</button>
+    <button data-view="summary"><span>¥</span>収支</button>
+    <button data-view="charts"><span>◔</span>推移</button>
+  </nav>
+
+  <script>
+    const db = new Dexie("householdBook");
+    db.version(1).stores({
+      transactions: "++id,date,type,category,amount,content",
+      fixedCosts: "++id,month,item,amount"
+    });
+    db.version(2).stores({
+      transactions: "++id,date,type,category,amount,content,&sourceKey",
+      fixedCosts: "++id,month,item,amount,&sourceKey"
+    });
+
+    const fixedItems = ["家賃","スマホ","保険","SBI","薬","コンタクト","矯正","分割"];
+    const variableCategories = ["食費","外食費","日用品","娯楽","交際費","美容","交通費","その他"];
+    const chartColors = ["#9ecae1","#c5b0d5","#a1d99b","#fdd0a2","#f2a2c2","#9edae5","#c7e9c0","#cbd5e1"];
+    const monthPicker = document.getElementById("monthPicker");
+    const dateInput = document.getElementById("date");
+    let categoryChart;
+    let monthlyChart;
+    let pendingExcelImport;
+
+    function today() {
+      const d = new Date();
+      const offset = d.getTimezoneOffset() * 60000;
+      return new Date(d.getTime() - offset).toISOString().slice(0, 10);
+    }
+
+    function currentMonth(date = today()) {
+      return date.slice(0, 7);
+    }
+
+    function previousMonth(month) {
+      const [year, mon] = month.split("-").map(Number);
+      const d = new Date(year, mon - 2, 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    }
+
+    function formatNumber(value) {
+      return Number(value || 0).toLocaleString("ja-JP");
+    }
+
+    function getMonthTransactions() {
+      const month = monthPicker.value;
+      return db.transactions.where("date").between(`${month}-01`, `${month}-32`).toArray();
+    }
+
+    function parseExcelDate(value) {
+      if (value instanceof Date && !Number.isNaN(value.getTime())) {
+        return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+      }
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+        return new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000).toISOString().slice(0, 10);
+      }
+      const match = String(value || "").trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+      if (!match) return "";
+      const [, year, month, day] = match;
+      const date = new Date(Number(year), Number(month) - 1, Number(day));
+      if (date.getFullYear() !== Number(year) || date.getMonth() !== Number(month) - 1 || date.getDate() !== Number(day)) return "";
+      return `${year}-${String(Number(month)).padStart(2, "0")}-${String(Number(day)).padStart(2, "0")}`;
+    }
+
+    function parseExcelAmount(value) {
+      if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : null;
+      const text = String(value || "").replace(/[,\s¥円]/g, "");
+      if (!text) return null;
+      const amount = Number(text);
+      return Number.isFinite(amount) && amount >= 0 ? amount : null;
+    }
+
+    function normalizeFixedItem(value) {
+      const text = String(value || "").trim();
+      const knownItem = fixedItems.find(item => text.startsWith(item));
+      if (knownItem) return knownItem;
+      return text.replace(/^(.+[一-龯々])([ぁ-んァ-ヶー]+)$/u, "$1");
+    }
+
+    function parseExcelWorkbook(buffer, fileName) {
+      if (typeof XLSX === "undefined") throw new Error("Excel読み込みライブラリを読み込めませんでした");
+      const workbook = XLSX.read(buffer, { type: "array", cellDates: true });
+      const monthSheets = workbook.SheetNames.filter(name => /^\d{4}$/.test(name) && Number(name.slice(2)) >= 1 && Number(name.slice(2)) <= 12);
+      if (!monthSheets.length) throw new Error("YYMM形式（例: 2611）の月別シートが見つかりません");
+
+      const result = { transactions: [], fixedCosts: [], sheetCount: monthSheets.length, variableCount: 0, incomeCount: 0, excludedFuture: 0, mappedOther: 0, invalid: 0 };
+      monthSheets.forEach(sheetName => {
+        const month = `20${sheetName.slice(0, 2)}-${sheetName.slice(2)}`;
+        const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: true, defval: "", blankrows: true });
+        rows.forEach((row, index) => {
+          if (index < 2) return;
+
+          const item = normalizeFixedItem(row[0]);
+          const fixedAmount = parseExcelAmount(row[1]);
+          if (item && !item.startsWith("計") && fixedAmount !== null) {
+            result.fixedCosts.push({ month, item, amount: fixedAmount, sourceKey: `${fileName}\u001f${sheetName}\u001fA${index + 1}` });
+          }
+
+          if (String(row[3] || "").trim().startsWith("収入")) {
+            const income = parseExcelAmount(row[4]);
+            if (income !== null) {
+              result.transactions.push({
+                date: `${month}-01`,
+                type: "income",
+                category: "",
+                amount: income,
+                content: "月次収入（Excel集計）",
+                sourceKey: `${fileName}\u001f${sheetName}\u001fD${index + 1}`
+              });
+              result.incomeCount += 1;
+            }
+          }
+
+          const categoryText = String(row[15] || "").trim();
+          const dateValue = row[16];
+          const amountValue = row[17];
+          const content = String(row[18] || "").trim();
+          if (!categoryText && !dateValue && !amountValue && !content) return;
+          if (categoryText.includes("来月以降") || String(dateValue).includes("来月以降")) {
+            result.excludedFuture += 1;
+            return;
+          }
+
+          const date = parseExcelDate(dateValue);
+          const amount = parseExcelAmount(amountValue);
+          if (!date || amount === null) {
+            result.invalid += 1;
+            return;
+          }
+          const category = variableCategories.find(candidate => categoryText.startsWith(candidate));
+          if (!category) result.mappedOther += 1;
+          result.transactions.push({
+            date,
+            type: "variable",
+            category: category || "その他",
+            amount,
+            content,
+            sourceKey: `${fileName}\u001f${sheetName}\u001fP${index + 1}`
+          });
+          result.variableCount += 1;
+        });
+      });
+      return result;
+    }
+
+    function renderExcelPreview(result) {
+      const preview = document.getElementById("excelImportPreview");
+      const sample = result.transactions.slice(0, 5).map(row =>
+        `<li>${row.date} / ${escapeHtml(row.type === "income" ? "収入" : row.category)} / ${formatNumber(row.amount)}円${row.content ? ` / ${escapeHtml(row.content)}` : ""}</li>`
+      ).join("");
+      preview.innerHTML = `
+        <p>月別シート: ${result.sheetCount}枚 / 明細: ${result.variableCount}件 / 月収: ${result.incomeCount}件 / 固定費: ${result.fixedCosts.length}件</p>
+        <p>対象外（来月以降）: ${result.excludedFuture}件 / その他へ分類: ${result.mappedOther}件 / 金額未入力など除外: ${result.invalid}件</p>
+        ${sample ? `<p>明細プレビュー（先頭5件）</p><ul>${sample}</ul>` : ""}
+      `;
+      preview.hidden = false;
+    }
+
+    async function importExcelData() {
+      if (!pendingExcelImport) return;
+      const button = document.getElementById("importExcel");
+      const status = document.getElementById("excelImportStatus");
+      button.disabled = true;
+      status.classList.remove("error");
+      try {
+        const { transactions, fixedCosts } = pendingExcelImport;
+        const importedCounts = { transactions: 0, fixedCosts: 0, updatedTransactions: 0, updatedFixedCosts: 0 };
+        await db.transaction("rw", db.transactions, db.fixedCosts, async () => {
+          const existingTransactions = transactions.length
+            ? await db.transactions.where("sourceKey").anyOf(transactions.map(row => row.sourceKey)).toArray()
+            : [];
+          const existingFixedCosts = fixedCosts.length
+            ? await db.fixedCosts.where("sourceKey").anyOf(fixedCosts.map(row => row.sourceKey)).toArray()
+            : [];
+          const transactionIds = new Map(existingTransactions.map(row => [row.sourceKey, row.id]));
+          const fixedCostIds = new Map(existingFixedCosts.map(row => [row.sourceKey, row.id]));
+          importedCounts.updatedTransactions = existingTransactions.length;
+          importedCounts.updatedFixedCosts = existingFixedCosts.length;
+          importedCounts.transactions = transactions.length - existingTransactions.length;
+          importedCounts.fixedCosts = fixedCosts.length - existingFixedCosts.length;
+          if (transactions.length) {
+            await db.transactions.bulkPut(transactions.map(row => transactionIds.has(row.sourceKey) ? { ...row, id: transactionIds.get(row.sourceKey) } : row));
+          }
+          if (fixedCosts.length) {
+            await db.fixedCosts.bulkPut(fixedCosts.map(row => fixedCostIds.has(row.sourceKey) ? { ...row, id: fixedCostIds.get(row.sourceKey) } : row));
+          }
+        });
+        const dates = pendingExcelImport.transactions.map(row => row.date).sort();
+        if (dates.length) monthPicker.value = currentMonth(dates[dates.length - 1]);
+        await renderAll();
+        status.textContent = `取り込み完了: 明細 ${importedCounts.transactions}件追加・${importedCounts.updatedTransactions}件更新、固定費 ${importedCounts.fixedCosts}件追加・${importedCounts.updatedFixedCosts}件更新`;
+      } catch (error) {
+        console.error("Excel data import failed", error);
+        status.textContent = `取り込みに失敗しました: ${error.message}`;
+        status.classList.add("error");
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    async function renderAll() {
+      await renderTransactions();
+      await renderVariable();
+      await renderFixed();
+      await renderSummary();
+      await renderCharts();
+    }
+
+    async function renderTransactions() {
+      const rows = (await getMonthTransactions()).sort((a,b) => b.date.localeCompare(a.date));
+      const el = document.getElementById("transactionList");
+      if (!rows.length) {
+        el.innerHTML = '<div class="empty">この月の取引はありません</div>';
+        return;
+      }
+      el.innerHTML = rows.map(row => `
+        <div class="list-item">
+          <div>
+            <div class="date">${row.date}</div>
+            <div class="category">${row.type === "income" ? "収入" : row.category}</div>
+          </div>
+          <div>
+            <div class="content">${escapeHtml(row.content || "（内容なし）")}</div>
+            <div class="row-actions">
+              <button type="button" class="secondary" onclick="editTransaction(${row.id})">編集</button>
+              <button type="button" class="danger" onclick="deleteTransaction(${row.id})">削除</button>
+            </div>
+          </div>
+          <div class="amount">${row.type === "income" ? "+" : "-"}${formatNumber(row.amount)}円</div>
+        </div>
+      `).join("");
+    }
+
+    function escapeHtml(value) {
+      return String(value).replace(/[&<>"']/g, char => ({
+        "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"
+      })[char]);
+    }
+
+    async function renderVariable() {
+      const rows = await db.transactions
+        .where("date").between(`${monthPicker.value}-01`, `${monthPicker.value}-32`)
+        .filter(row => row.type === "variable")
+        .toArray();
+      const totals = Object.fromEntries(variableCategories.map(category => [category, [0,0,0,0,0]]));
+      rows.forEach(row => {
+        const category = totals[row.category] ? row.category : "その他";
+        const day = Number(row.date.slice(8,10));
+        const week = Math.min(4, Math.floor((day - 1) / 7));
+        totals[category][week] += Number(row.amount);
+      });
+      const weeklyMaxima = Array.from({ length: 5 }, (_, week) =>
+        Math.max(...variableCategories.map(category => totals[category][week]))
+      );
+      let html = '<table><thead><tr><th>カテゴリ</th><th>1週</th><th>2週</th><th>3週</th><th>4週</th><th>5週</th><th>計</th></tr></thead><tbody>';
+      variableCategories.forEach(category => {
+        const sum = totals[category].reduce((a,b) => a+b, 0);
+        html += `<tr><td>${category}</td>${totals[category].map((value, week) => {
+          const isMax = value > 0 && value === weeklyMaxima[week];
+          return `<td${isMax ? ' class="weekly-max" title="この週の最高額"' : ""}>${formatNumber(value)}</td>`;
+        }).join("")}<td><strong>${formatNumber(sum)}</strong></td></tr>`;
+      });
+      html += '</tbody></table>';
+      document.getElementById("weeklyTable").innerHTML = html;
+    }
+
+    async function renderFixed() {
+      let rows = await db.fixedCosts.where("month").equals(monthPicker.value).toArray();
+      if (!rows.length) {
+        rows = fixedItems.map(item => ({ item, amount: 0 }));
+      }
+      document.getElementById("fixedRows").innerHTML = rows.map((row, index) => `
+        <div class="item-row">
+          <label>項目<input type="text" data-fixed-name data-index="${index}" data-fixed-source="${escapeHtml(row.sourceKey || "")}" value="${escapeHtml(row.item)}"></label>
+          <label>金額<input type="number" min="0" data-fixed-amount data-index="${index}" value="${row.amount || 0}" inputmode="numeric"></label>
+          <button type="button" onclick="deleteFixedItem(${row.id || 0}, ${index})" aria-label="削除">×</button>
+        </div>
+      `).join("");
+    }
+
+    async function saveFixedCosts() {
+      const month = monthPicker.value;
+      const names = [...document.querySelectorAll("[data-fixed-name]")];
+      const amounts = [...document.querySelectorAll("[data-fixed-amount]")];
+      await db.fixedCosts.where("month").equals(month).delete();
+      const records = names.map((name, index) => ({
+        month,
+        item: name.value.trim(),
+        amount: Number(amounts[index].value) || 0,
+        ...(name.dataset.fixedSource ? { sourceKey: name.dataset.fixedSource } : {})
+      })).filter(row => row.item);
+      if (records.length) await db.fixedCosts.bulkAdd(records);
+    }
+
+    async function renderSummary() {
+      const month = monthPicker.value;
+      const transactions = await getMonthTransactions();
+      const income = transactions.filter(row => row.type === "income").reduce((sum,row) => sum + Number(row.amount), 0);
+      const variable = transactions.filter(row => row.type === "variable").reduce((sum,row) => sum + Number(row.amount), 0);
+      const fixedRows = await db.fixedCosts.where("month").equals(month).toArray();
+      const fixed = fixedRows.reduce((sum,row) => sum + Number(row.amount), 0);
+      const balance = income - fixed - variable;
+      document.getElementById("summary").innerHTML = `
+        <div class="metric"><span>収入</span><strong>${formatNumber(income)}円</strong></div>
+        <div class="metric"><span>固定費</span><strong>${formatNumber(fixed)}円</strong></div>
+        <div class="metric"><span>変動費</span><strong>${formatNumber(variable)}円</strong></div>
+        <div class="metric balance"><span>残高</span><strong>${formatNumber(balance)}円</strong></div>
+      `;
+    }
+
+    async function renderCharts() {
+      const month = monthPicker.value;
+      const transactions = await getMonthTransactions();
+      const categoryTotals = Object.fromEntries(variableCategories.map(category => [category,0]));
+      transactions.filter(row => row.type === "variable").forEach(row => {
+        const category = categoryTotals[row.category] !== undefined ? row.category : "その他";
+        categoryTotals[category] += Number(row.amount);
+      });
+      const categoryEntries = Object.entries(categoryTotals)
+        .filter(([, amount]) => amount > 0)
+        .sort(([categoryA, amountA], [categoryB, amountB]) =>
+          amountB - amountA || variableCategories.indexOf(categoryA) - variableCategories.indexOf(categoryB)
+        );
+      const categoryLabels = categoryEntries.map(([category]) => category);
+      const categoryValues = categoryEntries.map(([, amount]) => amount);
+      const categoryColors = categoryEntries.map(([category]) => chartColors[variableCategories.indexOf(category)]);
+      if (categoryChart) categoryChart.destroy();
+      categoryChart = new Chart(document.getElementById("categoryChart"), {
+        type:"doughnut",
+        data:{ labels:categoryLabels, datasets:[{data:categoryValues, backgroundColor:categoryColors}] },
+        options:{
+          responsive:true,
+          maintainAspectRatio:false,
+          plugins:{
+            legend:{position:"bottom"},
+            tooltip:{
+              callbacks:{
+                label: context => {
+                  const total = context.dataset.data.reduce((sum, value) => sum + Number(value || 0), 0);
+                  const amount = Number(context.parsed || 0);
+                  const percentage = total ? (amount / total * 100).toFixed(1) : "0.0";
+                  return `${context.label}: ${formatNumber(amount)}円 (${percentage}%)`;
+                }
+              }
+            }
+          }
+        }
+      });
+
+      const months = [];
+      const monthlyCategoryTotals = [];
+      for (let i=11;i>=0;i--) {
+        const d = new Date(Number(month.slice(0,4)), Number(month.slice(5,7))-1-i, 1);
+        const m = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}`;
+        const rows = await db.transactions.where("date").between(`${m}-01`,`${m}-32`).toArray();
+        const totals = Object.fromEntries(variableCategories.map(category => [category, 0]));
+        rows.filter(row => row.type === "variable").forEach(row => {
+          const category = totals[row.category] !== undefined ? row.category : "その他";
+          totals[category] += Number(row.amount);
+        });
+        months.push(m);
+        monthlyCategoryTotals.push(totals);
+      }
+      const monthlyTotals = monthlyCategoryTotals.map(totals =>
+        Object.values(totals).reduce((sum, amount) => sum + amount, 0)
+      );
+      const monthlyAverage = monthlyTotals.reduce((sum, amount) => sum + amount, 0) / monthlyTotals.length;
+      const datasets = variableCategories.map((category, index) => ({
+        label: category,
+        data: monthlyCategoryTotals.map(totals => totals[category]),
+        backgroundColor: chartColors[index],
+        stack: "variable-expenses"
+      }));
+      datasets.push({
+        type: "line",
+        label: "平均",
+        data: months.map(() => monthlyAverage),
+        borderColor: "#d98c8c",
+        borderWidth: 2,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        pointHoverRadius: 4,
+        fill: false
+      });
+      if (monthlyChart) monthlyChart.destroy();
+      monthlyChart = new Chart(document.getElementById("monthlyChart"), {
+        type:"bar",
+        data:{labels:months,datasets},
+        options:{
+          responsive:true,
+          maintainAspectRatio:false,
+          scales:{x:{stacked:true},y:{stacked:true,beginAtZero:true}},
+          plugins:{legend:{position:"bottom"}}
+        }
+      });
+    }
+
+    document.getElementById("transactionForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const id = document.getElementById("transactionId").value;
+      const type = document.getElementById("type").value;
+      const record = {
+        date: document.getElementById("date").value,
+        type,
+        category: type === "variable" ? document.getElementById("category").value : "",
+        amount: Number(document.getElementById("amount").value),
+        content: document.getElementById("content").value.trim()
+      };
+      if (id) await db.transactions.update(Number(id), record);
+      else await db.transactions.add(record);
+      resetForm();
+      monthPicker.value = record.date.slice(0,7);
+      await renderAll();
+    });
+
+    function resetForm() {
+      document.getElementById("transactionId").value = "";
+      document.getElementById("formTitle").textContent = "取引を登録";
+      document.getElementById("cancelEdit").hidden = true;
+      document.getElementById("date").value = today();
+      document.getElementById("type").value = "variable";
+      document.getElementById("category").value = "食費";
+      document.getElementById("amount").value = "";
+      document.getElementById("content").value = "";
+      document.getElementById("categoryField").hidden = false;
+    }
+
+    window.editTransaction = async id => {
+      const row = await db.transactions.get(id);
+      if (!row) return;
+      document.getElementById("transactionId").value = row.id;
+      document.getElementById("formTitle").textContent = "取引を編集";
+      document.getElementById("cancelEdit").hidden = false;
+      document.getElementById("date").value = row.date;
+      document.getElementById("type").value = row.type;
+      document.getElementById("category").value = row.category || "その他";
+      document.getElementById("amount").value = row.amount;
+      document.getElementById("content").value = row.content || "";
+      document.getElementById("categoryField").hidden = row.type !== "variable";
+      window.scrollTo({ top: 0, behavior:"smooth" });
+    };
+
+    window.deleteTransaction = async id => {
+      if (!confirm("この取引を削除しますか？")) return;
+      await db.transactions.delete(id);
+      await renderAll();
+    };
+
+    window.deleteFixedItem = async (id, index) => {
+      if (id) await db.fixedCosts.delete(id);
+      const row = document.querySelectorAll(".item-row")[index];
+      if (row) row.remove();
+      await saveFixedCosts();
+      await renderFixed();
+      await renderSummary();
+    };
+
+    document.getElementById("type").addEventListener("change", event => {
+      document.getElementById("categoryField").hidden = event.target.value !== "variable";
+    });
+    document.getElementById("cancelEdit").addEventListener("click", resetForm);
+    monthPicker.addEventListener("change", renderAll);
+
+    document.querySelectorAll("nav button").forEach(button => {
+      button.addEventListener("click", () => {
+        document.querySelectorAll("nav button").forEach(item => item.classList.remove("active"));
+        document.querySelectorAll(".view").forEach(view => view.classList.remove("active"));
+        button.classList.add("active");
+        document.getElementById(`view-${button.dataset.view}`).classList.add("active");
+      });
+    });
+
+    document.getElementById("addFixed").addEventListener("click", () => {
+      const container = document.getElementById("fixedRows");
+      const index = container.querySelectorAll(".item-row").length;
+      container.insertAdjacentHTML("beforeend", `
+        <div class="item-row">
+          <label>項目<input type="text" data-fixed-name data-index="${index}" value=""></label>
+          <label>金額<input type="number" min="0" data-fixed-amount data-index="${index}" value="0" inputmode="numeric"></label>
+          <button type="button" onclick="deleteFixedItem(0, ${index})" aria-label="削除">×</button>
+        </div>
+      `);
+    });
+
+    document.getElementById("copyFixed").addEventListener("click", async () => {
+      await saveFixedCosts();
+      const previous = previousMonth(monthPicker.value);
+      const source = await db.fixedCosts.where("month").equals(previous).toArray();
+      if (!source.length) {
+        alert("前月の固定費データがありません");
+        return;
+      }
+      await db.fixedCosts.where("month").equals(monthPicker.value).delete();
+      await db.fixedCosts.bulkAdd(source.map(row => ({
+        month: monthPicker.value,
+        item: row.item,
+        amount: row.amount
+      })));
+      await renderFixed();
+      await renderSummary();
+    });
+
+    document.getElementById("fixedRows").addEventListener("change", async event => {
+      if (event.target.matches("[data-fixed-name], [data-fixed-amount]")) {
+        await saveFixedCosts();
+        await renderSummary();
+      }
+    });
+
+    document.getElementById("excelFile").addEventListener("change", async event => {
+      const file = event.target.files[0];
+      const status = document.getElementById("excelImportStatus");
+      const preview = document.getElementById("excelImportPreview");
+      const button = document.getElementById("importExcel");
+      pendingExcelImport = null;
+      button.disabled = true;
+      preview.hidden = true;
+      status.classList.remove("error");
+      if (!file) {
+        status.textContent = "";
+        return;
+      }
+      status.textContent = "Excelを読み込んでいます…";
+      try {
+        pendingExcelImport = parseExcelWorkbook(await file.arrayBuffer(), file.name);
+        renderExcelPreview(pendingExcelImport);
+        const total = pendingExcelImport.transactions.length + pendingExcelImport.fixedCosts.length;
+        button.disabled = total === 0;
+        status.textContent = total ? "内容を確認してから取り込みを実行してください。" : "取り込めるデータがありません。";
+      } catch (error) {
+        console.error("Excel preview failed", error);
+        status.textContent = `読み込みに失敗しました: ${error.message}`;
+        status.classList.add("error");
+      }
+    });
+    document.getElementById("importExcel").addEventListener("click", importExcelData);
+
+    monthPicker.value = currentMonth();
+    dateInput.value = today();
+    db.open().then(renderAll).catch(error => {
+      alert(`データベースを開けませんでした: ${error.message}`);
+    });
+
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./service-worker.js").catch(error => {
+          console.error("Service worker registration failed", error);
+        });
+      });
+    }
+  </script>
+</body>
+</html>
