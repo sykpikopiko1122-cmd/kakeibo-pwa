@@ -1,4 +1,4 @@
-const CACHE_NAME = "household-book-v1";
+const CACHE_NAME = "household-book-v2";
 const APP_SHELL = [
   "./index.html",
   "./manifest.json",
