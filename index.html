@@ -69,6 +69,27 @@
     .backup-menu .menu-actions button { width: 100%; }
     .backup-status { margin-top: 12px; color: var(--muted); font-size: 13px; white-space: pre-line; }
     .backup-status.error { color: var(--danger); }
+    dialog {
+      width: min(520px, calc(100vw - 32px));
+      max-height: min(80vh, 720px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      color: var(--text);
+      background: var(--card);
+    }
+    dialog::backdrop { background: rgba(15,23,42,.45); }
+    .dialog-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .dialog-heading h2 { margin:0; font-size:18px; }
+    .dialog-heading button { min-height:36px; padding:6px 10px; }
+    .category-list { display:grid; gap:8px; margin:14px 0; }
+    .category-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
+    .category-row-actions { display:flex; gap:6px; }
+    .category-row-actions button { min-height:40px; padding:8px 10px; }
+    .category-add { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
+    .category-add button { min-height:44px; }
+    .category-status { min-height:20px; margin:10px 0 0; color:var(--muted); font-size:13px; }
+    .category-status.error { color:var(--danger); }
     .backup-preview { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 13px; }
     .backup-preview p { margin: 0 0 10px; }
     .backup-preview button { width: 100%; }
@@ -198,6 +219,8 @@
       .grid { grid-template-columns: 1fr; }
       .summary { grid-template-columns: 1fr 1fr; }
       .item-row { grid-template-columns: minmax(100px,1fr) 120px 44px; }
+      .category-row { grid-template-columns: 1fr; }
+      .category-row-actions button { flex:1; }
     }
   </style>
 </head>
@@ -210,6 +233,7 @@
       <div class="backup-menu" id="backupMenu" hidden>
         <h2>バックアップ</h2>
         <div class="menu-actions">
+          <button type="button" class="secondary" id="manageCategories">カテゴリー編集</button>
           <button type="button" class="secondary" id="exportJson">JSONでエクスポート</button>
           <button type="button" class="secondary" id="exportCsv">CSVでエクスポート</button>
           <button type="button" id="selectBackupFile">JSON / CSVから復元</button>
@@ -223,6 +247,22 @@
       </div>
     </div>
   </header>
+
+  <dialog id="categoryDialog" aria-labelledby="categoryDialogTitle">
+    <div class="dialog-heading">
+      <h2 id="categoryDialogTitle">変動費カテゴリー編集</h2>
+      <button type="button" class="secondary" id="closeCategoryDialog">閉じる</button>
+    </div>
+    <p>「その他」は集計用のため編集・削除できません。削除したカテゴリーの過去の取引は残り、集計では「その他」に含まれます。</p>
+    <div id="categoryList" class="category-list"></div>
+    <form id="addCategoryForm" class="category-add">
+      <label for="newCategoryName">カテゴリーを追加
+        <input id="newCategoryName" type="text" maxlength="30" required>
+      </label>
+      <button type="submit">追加</button>
+    </form>
+    <p id="categoryStatus" class="category-status" role="status" aria-live="polite"></p>
+  </dialog>
 
   <main>
     <section class="view active" id="view-input">
@@ -316,9 +356,15 @@
       transactions: "++id,date,type,category,amount,content,&sourceKey",
       fixedCosts: "++id,month,item,amount,&sourceKey"
     });
+    db.version(3).stores({
+      transactions: "++id,date,type,category,amount,content,&sourceKey",
+      fixedCosts: "++id,month,item,amount,&sourceKey",
+      settings: "key"
+    });
 
     const fixedItems = ["家賃","スマホ","保険","SBI","薬","コンタクト","矯正","分割"];
-    const variableCategories = ["食費","外食費","日用品","娯楽","交際費","美容","交通費","その他"];
+    const defaultVariableCategories = ["食費","外食費","日用品","娯楽","交際費","美容","交通費","その他"];
+    let variableCategories = [...defaultVariableCategories];
     const incomeCategories = ["給与","臨時収入"];
     const chartColors = ["#9ecae1","#c5b0d5","#a1d99b","#fdd0a2","#f2a2c2","#9edae5","#c7e9c0","#cbd5e1"];
     const monthPicker = document.getElementById("monthPicker");
@@ -350,13 +396,156 @@
     function updateCategoryOptions(type, selectedCategory) {
       const categories = type === "income" ? incomeCategories : variableCategories;
       const categorySelect = document.getElementById("category");
-      categorySelect.replaceChildren(...categories.map(category => {
+      const options = [...categories];
+      const isDeletedCategory = type !== "income" && selectedCategory && !categories.includes(selectedCategory);
+      if (isDeletedCategory) options.push(selectedCategory);
+      categorySelect.replaceChildren(...options.map(category => {
         const option = document.createElement("option");
         option.value = category;
-        option.textContent = category;
+        option.textContent = isDeletedCategory && category === selectedCategory
+          ? `${category}（削除済み）`
+          : category;
         return option;
       }));
       categorySelect.value = categories.includes(selectedCategory) ? selectedCategory : categories[0];
+      if (isDeletedCategory) categorySelect.value = selectedCategory;
+    }
+
+    function validateVariableCategories(categories) {
+      if (!Array.isArray(categories) || !categories.length) {
+        throw new Error("変動費カテゴリーの一覧が不正です");
+      }
+      const normalized = categories.map(category => {
+        if (typeof category !== "string") throw new Error("カテゴリー名が不正です");
+        const name = category.trim();
+        if (!name || name.length > 30) throw new Error("カテゴリー名は1〜30文字で入力してください");
+        return name;
+      });
+      if (new Set(normalized).size !== normalized.length) {
+        throw new Error("同じカテゴリー名を複数登録できません");
+      }
+      if (!normalized.includes("その他")) {
+        throw new Error("「その他」カテゴリーは削除できません");
+      }
+      return normalized;
+    }
+
+    async function loadVariableCategories() {
+      const setting = await db.settings.get("variableCategories");
+      if (!setting) {
+        await db.settings.put({ key: "variableCategories", values: variableCategories });
+        return;
+      }
+      variableCategories = validateVariableCategories(setting.values);
+    }
+
+    function renderCategoryManager() {
+      document.getElementById("categoryList").innerHTML = variableCategories.map(category => {
+        const isOther = category === "その他";
+        return `
+          <div class="category-row" data-category="${escapeHtml(category)}">
+            <label>カテゴリー名
+              <input type="text" data-category-name maxlength="30" value="${escapeHtml(category)}"${isOther ? " disabled" : ""}>
+            </label>
+            <div class="category-row-actions">
+              <button type="button" class="secondary" data-category-action="rename"${isOther ? " disabled" : ""}>変更</button>
+              <button type="button" class="danger" data-category-action="delete"${isOther ? " disabled" : ""}>削除</button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function setCategoryStatus(message, isError = false) {
+      const status = document.getElementById("categoryStatus");
+      status.textContent = message;
+      status.classList.toggle("error", isError);
+    }
+
+    function categoryNameError(name, currentCategory = "") {
+      if (!name) return "カテゴリー名を入力してください";
+      if (name.length > 30) return "カテゴリー名は30文字以内で入力してください";
+      if (name !== currentCategory && variableCategories.includes(name)) {
+        return "同じカテゴリー名は登録できません";
+      }
+      return "";
+    }
+
+    async function addVariableCategory(name) {
+      const trimmedName = name.trim();
+      const error = categoryNameError(trimmedName);
+      if (error) {
+        setCategoryStatus(error, true);
+        return false;
+      }
+      const nextCategories = [...variableCategories, trimmedName];
+      await db.transaction("rw", db.settings, async () => {
+        await db.settings.put({ key: "variableCategories", values: nextCategories });
+      });
+      variableCategories = nextCategories;
+      renderCategoryManager();
+      updateCategoryOptions(document.getElementById("type").value, document.getElementById("category").value);
+      await renderAll();
+      setCategoryStatus(`「${trimmedName}」を追加しました`);
+      return true;
+    }
+
+    async function renameVariableCategory(oldName, name) {
+      if (oldName === "その他") return;
+      const trimmedName = name.trim();
+      const error = categoryNameError(trimmedName, oldName);
+      if (error) {
+        setCategoryStatus(error, true);
+        return;
+      }
+      if (trimmedName === oldName) {
+        setCategoryStatus("変更はありません");
+        return;
+      }
+      const nextCategories = variableCategories.map(category => category === oldName ? trimmedName : category);
+      await db.transaction("rw", db.transactions, db.settings, async () => {
+        await db.transactions.where("category").equals(oldName)
+          .filter(row => row.type === "variable")
+          .modify({ category: trimmedName });
+        await db.settings.put({ key: "variableCategories", values: nextCategories });
+      });
+      variableCategories = nextCategories;
+      const categorySelect = document.getElementById("category");
+      const selectedCategory = categorySelect.value === oldName ? trimmedName : categorySelect.value;
+      if (document.getElementById("type").value === "variable") {
+        updateCategoryOptions("variable", selectedCategory);
+      }
+      renderCategoryManager();
+      await renderAll();
+      setCategoryStatus(`「${oldName}」を「${trimmedName}」に変更しました。過去の取引にも反映しました`);
+    }
+
+    async function deleteVariableCategory(name) {
+      if (name === "その他") return;
+      const usedCount = await db.transactions.where("category").equals(name)
+        .filter(row => row.type === "variable")
+        .count();
+      const historyNote = usedCount
+        ? `\n過去の取引 ${usedCount}件は残り、各集計では「その他」に含まれます。`
+        : "";
+      if (!window.confirm(`カテゴリー「${name}」を削除しますか？${historyNote}`)) return;
+
+      const nextCategories = variableCategories.filter(category => category !== name);
+      await db.transaction("rw", db.settings, async () => {
+        await db.settings.put({ key: "variableCategories", values: nextCategories });
+      });
+      variableCategories = nextCategories;
+      const categorySelect = document.getElementById("category");
+      let selectedCategory = categorySelect.value;
+      if (selectedCategory === name && !document.getElementById("transactionId").value) {
+        selectedCategory = "その他";
+      }
+      if (document.getElementById("type").value === "variable") {
+        updateCategoryOptions("variable", selectedCategory);
+      }
+      renderCategoryManager();
+      await renderAll();
+      setCategoryStatus(`「${name}」を削除しました${usedCount ? `。過去の取引 ${usedCount}件は保持されています` : ""}`);
     }
 
     function normalizeBackupRecord(record, table, rowNumber) {
@@ -431,7 +620,7 @@
       return { ...common, month, item };
     }
 
-    function validateBackupRecords(transactions, fixedCosts) {
+    function validateBackupRecords(transactions, fixedCosts, categories = defaultVariableCategories) {
       if (!Array.isArray(transactions) || !Array.isArray(fixedCosts)) {
         throw new Error("取引と固定費の一覧が見つかりません");
       }
@@ -457,17 +646,26 @@
         });
       });
 
-      return { transactions: normalizedTransactions, fixedCosts: normalizedFixedCosts };
+      return {
+        transactions: normalizedTransactions,
+        fixedCosts: normalizedFixedCosts,
+        variableCategories: validateVariableCategories(categories)
+      };
     }
 
     async function getBackupData() {
-      const [transactions, fixedCosts] = await Promise.all([
+      const [transactions, fixedCosts, categorySetting] = await Promise.all([
         db.transactions.toArray(),
-        db.fixedCosts.toArray()
+        db.fixedCosts.toArray(),
+        db.settings.get("variableCategories")
       ]);
       transactions.sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.id || 0) - (b.id || 0));
       fixedCosts.sort((a, b) => a.month.localeCompare(b.month) || a.item.localeCompare(b.item, "ja"));
-      return { transactions, fixedCosts };
+      return {
+        transactions,
+        fixedCosts,
+        variableCategories: validateVariableCategories(categorySetting ? categorySetting.values : variableCategories)
+      };
     }
 
     function downloadBackup(contents, fileName, mimeType) {
@@ -504,7 +702,8 @@
           const headers = ["recordType", "id", "date", "month", "type", "category", "item", "amount", "content", "sourceKey"];
           const rows = [
             ...data.transactions.map(row => ({ recordType: "transaction", ...row })),
-            ...data.fixedCosts.map(row => ({ recordType: "fixedCost", ...row }))
+            ...data.fixedCosts.map(row => ({ recordType: "fixedCost", ...row })),
+            ...data.variableCategories.map(category => ({ recordType: "category", category }))
           ];
           const csv = [
             headers.map(backupCsvCell).join(","),
@@ -512,7 +711,7 @@
           ].join("\r\n");
           downloadBackup(`\uFEFF${csv}`, `kakeibo-backup-${date}.csv`, "text/csv;charset=utf-8");
         }
-        status.textContent = `${format.toUpperCase()}バックアップを出力しました（取引 ${data.transactions.length}件、固定費 ${data.fixedCosts.length}件）。`;
+        status.textContent = `${format.toUpperCase()}バックアップを出力しました（取引 ${data.transactions.length}件、固定費 ${data.fixedCosts.length}件、カテゴリー ${data.variableCategories.length}件）。`;
       } catch (error) {
         console.error("Backup export failed", error);
         status.textContent = `エクスポートに失敗しました: ${error.message}`;
@@ -586,7 +785,7 @@
         if (!backup || backup.format !== "kakeibo-backup" || backup.version !== 1) {
           throw new Error("未対応のJSONバックアップ形式です");
         }
-        return validateBackupRecords(backup.transactions, backup.fixedCosts);
+        return validateBackupRecords(backup.transactions, backup.fixedCosts, backup.variableCategories);
       }
 
       if (extension !== "csv") throw new Error("JSONまたはCSVファイルを選択してください");
@@ -599,6 +798,8 @@
       const column = Object.fromEntries(headers.map((header, index) => [header, index]));
       const transactions = [];
       const fixedCosts = [];
+      const categories = [];
+      let hasCategoryRows = false;
       rows.forEach((row, index) => {
         if (!row.some(value => value !== "" && value !== null && value !== undefined)) return;
         const record = Object.fromEntries(requiredHeaders.map(header => [header, row[column[header]] ?? ""]));
@@ -606,11 +807,14 @@
           transactions.push(record);
         } else if (record.recordType === "fixedCost") {
           fixedCosts.push(record);
+        } else if (record.recordType === "category") {
+          hasCategoryRows = true;
+          categories.push(record.category);
         } else {
           throw new Error(`CSVの${index + 2}行目のレコード種別が不正です`);
         }
       });
-      return validateBackupRecords(transactions, fixedCosts);
+      return validateBackupRecords(transactions, fixedCosts, hasCategoryRows ? categories : defaultVariableCategories);
     }
 
     function showBackupPreview(data) {
@@ -619,7 +823,7 @@
       const button = document.getElementById("confirmBackupImport");
       const incomes = data.transactions.filter(row => row.type === "income").length;
       const expenses = data.transactions.length - incomes;
-      summary.textContent = `現在のデータを置き換えます。取引 ${data.transactions.length}件（支出 ${expenses}件・収入 ${incomes}件）、固定費 ${data.fixedCosts.length}件を復元します。`;
+      summary.textContent = `現在のデータを置き換えます。取引 ${data.transactions.length}件（支出 ${expenses}件・収入 ${incomes}件）、固定費 ${data.fixedCosts.length}件、カテゴリー ${data.variableCategories.length}件を復元します。`;
       preview.hidden = false;
       button.disabled = false;
     }
@@ -628,20 +832,25 @@
       if (!pendingBackupImport) return;
       const button = document.getElementById("confirmBackupImport");
       const status = document.getElementById("backupStatus");
-      if (!window.confirm("現在の取引・固定費をすべて削除し、選択したバックアップの内容に置き換えます。この操作を続けますか？")) return;
+      if (!window.confirm("現在の取引・固定費・カテゴリー設定をすべて削除し、選択したバックアップの内容に置き換えます。この操作を続けますか？")) return;
 
       button.disabled = true;
       status.classList.remove("error");
       try {
-        await db.transaction("rw", db.transactions, db.fixedCosts, async () => {
+        await db.transaction("rw", db.transactions, db.fixedCosts, db.settings, async () => {
           await db.transactions.clear();
           await db.fixedCosts.clear();
+          await db.settings.clear();
           if (pendingBackupImport.transactions.length) {
             await db.transactions.bulkAdd(pendingBackupImport.transactions);
           }
           if (pendingBackupImport.fixedCosts.length) {
             await db.fixedCosts.bulkAdd(pendingBackupImport.fixedCosts);
           }
+          await db.settings.put({
+            key: "variableCategories",
+            values: pendingBackupImport.variableCategories
+          });
         });
       } catch (error) {
         console.error("Backup restore failed", error);
@@ -653,12 +862,15 @@
 
       const counts = {
         transactions: pendingBackupImport.transactions.length,
-        fixedCosts: pendingBackupImport.fixedCosts.length
+        fixedCosts: pendingBackupImport.fixedCosts.length,
+        variableCategories: pendingBackupImport.variableCategories.length
       };
+      variableCategories = pendingBackupImport.variableCategories;
+      resetForm();
       pendingBackupImport = null;
       document.getElementById("backupPreview").hidden = true;
       document.getElementById("backupFile").value = "";
-      status.textContent = `復元しました（取引 ${counts.transactions}件、固定費 ${counts.fixedCosts}件）。`;
+      status.textContent = `復元しました（取引 ${counts.transactions}件、固定費 ${counts.fixedCosts}件、カテゴリー ${counts.variableCategories}件）。`;
       try {
         await renderAll();
       } catch (error) {
@@ -732,7 +944,7 @@
       let html = '<table><thead><tr><th>カテゴリ</th><th>1週</th><th>2週</th><th>3週</th><th>4週</th><th>5週</th><th>計</th></tr></thead><tbody>';
       variableCategories.forEach(category => {
         const sum = totals[category].reduce((a,b) => a+b, 0);
-        html += `<tr><td>${category}</td>${totals[category].map((value, week) => {
+        html += `<tr><td>${escapeHtml(category)}</td>${totals[category].map((value, week) => {
           const isMax = value > 0 && value === weeklyMaxima[week];
           return `<td${isMax ? ' class="weekly-max" title="この週の最高額"' : ""}>${formatNumber(value)}</td>`;
         }).join("")}<td><strong>${formatNumber(sum)}</strong></td></tr>`;
@@ -800,7 +1012,9 @@
         );
       const categoryLabels = categoryEntries.map(([category]) => category);
       const categoryValues = categoryEntries.map(([, amount]) => amount);
-      const categoryColors = categoryEntries.map(([category]) => chartColors[variableCategories.indexOf(category)]);
+      const categoryColors = categoryEntries.map(([category]) =>
+        chartColors[variableCategories.indexOf(category) % chartColors.length]
+      );
       if (categoryChart) categoryChart.destroy();
       categoryChart = new Chart(document.getElementById("categoryChart"), {
         type:"doughnut",
@@ -845,7 +1059,7 @@
       const datasets = variableCategories.map((category, index) => ({
         label: category,
         data: monthlyCategoryTotals.map(totals => totals[category]),
-        backgroundColor: chartColors[index],
+        backgroundColor: chartColors[index % chartColors.length],
         stack: "variable-expenses"
       }));
       datasets.push({
@@ -896,7 +1110,7 @@
       document.getElementById("cancelEdit").hidden = true;
       document.getElementById("date").value = today();
       document.getElementById("type").value = "variable";
-      updateCategoryOptions("variable", "食費");
+      updateCategoryOptions("variable", variableCategories.includes("食費") ? "食費" : variableCategories[0]);
       document.getElementById("amount").value = "";
       document.getElementById("content").value = "";
     }
@@ -975,6 +1189,34 @@
       await renderSummary();
     });
 
+    document.getElementById("manageCategories").addEventListener("click", () => {
+      setBackupMenuOpen(false);
+      renderCategoryManager();
+      setCategoryStatus("");
+      document.getElementById("categoryDialog").showModal();
+    });
+    document.getElementById("closeCategoryDialog").addEventListener("click", () => {
+      document.getElementById("categoryDialog").close();
+    });
+    document.getElementById("addCategoryForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const input = document.getElementById("newCategoryName");
+      if (await addVariableCategory(input.value)) input.value = "";
+    });
+    document.getElementById("categoryList").addEventListener("click", async event => {
+      if (!(event.target instanceof Element)) return;
+      const button = event.target.closest("button[data-category-action]");
+      if (!button) return;
+      const row = button.closest(".category-row");
+      if (!row) return;
+      const category = row.dataset.category;
+      if (button.dataset.categoryAction === "rename") {
+        await renameVariableCategory(category, row.querySelector("[data-category-name]").value);
+      } else if (button.dataset.categoryAction === "delete") {
+        await deleteVariableCategory(category);
+      }
+    });
+
     document.getElementById("fixedRows").addEventListener("change", async event => {
       if (event.target.matches("[data-fixed-name], [data-fixed-amount]")) {
         await saveFixedCosts();
@@ -1037,7 +1279,11 @@
 
     monthPicker.value = currentMonth();
     dateInput.value = today();
-    db.open().then(renderAll).catch(error => {
+    db.open().then(async () => {
+      await loadVariableCategories();
+      updateCategoryOptions("variable", variableCategories.includes("食費") ? "食費" : variableCategories[0]);
+      await renderAll();
+    }).catch(error => {
       alert(`データベースを開けませんでした: ${error.message}`);
     });
 
