@@ -93,11 +93,22 @@
     .backup-preview { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 13px; }
     .backup-preview p { margin: 0 0 10px; }
     .backup-preview button { width: 100%; }
+    .month-controls { display:flex; align-items:center; gap:4px; margin-left:auto; min-width:0; }
+    .month-nav-button {
+      width:40px;
+      min-width:40px;
+      min-height:44px;
+      padding:6px;
+      background:var(--primary-soft);
+      color:var(--primary);
+      font-size:20px;
+    }
     .month-picker {
-      margin-left: auto;
+      margin-left: 0;
       width: 170px;
-      max-width: 50%;
+      max-width: none;
       flex: 0 1 170px;
+      min-width: 0;
       border: 1px solid var(--border);
       border-radius: 10px;
       background: var(--card);
@@ -224,6 +235,9 @@
       .grid { grid-template-columns: 1fr; }
       .summary { grid-template-columns: 1fr 1fr; }
       .item-row { grid-template-columns: minmax(100px,1fr) 120px 44px; }
+      .month-controls { flex:1 1 auto; gap:3px; }
+      .month-nav-button { width:34px; min-width:34px; }
+      .month-picker { flex:1 1 0; }
       .category-row { grid-template-columns: 1fr; }
       .category-row-actions button { flex:1; }
     }
@@ -234,7 +248,11 @@
     <div class="header-inner">
       <button type="button" class="menu-toggle" id="backupMenuToggle" aria-label="バックアップメニュー" aria-controls="backupMenu" aria-expanded="false"><span aria-hidden="true">☰</span></button>
       <h1>家計簿</h1>
-      <input class="month-picker" id="monthPicker" type="month" aria-label="表示月">
+      <div class="month-controls">
+        <button type="button" class="month-nav-button" id="previousMonthButton" aria-label="前月へ">&lt;</button>
+        <input class="month-picker" id="monthPicker" type="month" aria-label="表示月">
+        <button type="button" class="month-nav-button" id="nextMonthButton" aria-label="翌月へ">&gt;</button>
+      </div>
       <div class="backup-menu" id="backupMenu" hidden>
         <h2>バックアップ</h2>
         <div class="menu-actions">
@@ -398,10 +416,14 @@
       return date.slice(0, 7);
     }
 
-    function previousMonth(month) {
+    function shiftMonth(month, offset) {
       const [year, mon] = month.split("-").map(Number);
-      const d = new Date(year, mon - 2, 1);
+      const d = new Date(year, mon - 1 + offset, 1);
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    }
+
+    function previousMonth(month) {
+      return shiftMonth(month, -1);
     }
 
     function formatNumber(value) {
@@ -1206,6 +1228,14 @@
     });
     document.getElementById("cancelEdit").addEventListener("click", resetForm);
     document.getElementById("transactionSortOrder").addEventListener("change", renderTransactions);
+    document.getElementById("previousMonthButton").addEventListener("click", () => {
+      monthPicker.value = shiftMonth(monthPicker.value || currentMonth(), -1);
+      renderAll();
+    });
+    document.getElementById("nextMonthButton").addEventListener("click", () => {
+      monthPicker.value = shiftMonth(monthPicker.value || currentMonth(), 1);
+      renderAll();
+    });
     monthPicker.addEventListener("change", renderAll);
 
     document.querySelectorAll("nav button").forEach(button => {
