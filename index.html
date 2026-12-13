@@ -235,6 +235,7 @@
     nav button span { display:block; font-size:18px; line-height:20px; }
     .chart-box { height: 280px; }
     .chart-note { margin: -6px 0 12px; color: var(--muted); font-size: 12px; }
+    .analysis-comment { margin:0; padding:12px; border-radius:10px; background:#f8fafc; line-height:1.6; }
     @media (max-width: 520px) {
       main { padding: 10px; }
       .grid { grid-template-columns: 1fr; }
@@ -409,6 +410,10 @@
         <h2>月別変動費推移</h2>
         <p class="chart-note">平均線は表示中12か月の変動費の月平均です。固定費は含みません。</p>
         <div class="chart-box"><canvas id="monthlyChart"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>分析コメント</h2>
+        <p id="analysisComment" class="analysis-comment" role="status" aria-live="polite">支出を記録すると、傾向に応じたコメントが表示されます。</p>
       </div>
     </section>
   </main>
@@ -975,6 +980,62 @@
       return db.transactions.where("date").between(`${month}-01`, `${month}-32`).toArray();
     }
 
+    async function renderAnalysisComment(month, transactions, monthlyAverage) {
+      const comment = document.getElementById("analysisComment");
+      const isCurrentMonth = month === currentMonth();
+      const dayLimit = isCurrentMonth ? Number(today().slice(8, 10)) : 31;
+      const variableRows = transactions.filter(row =>
+        row.type === "variable" && Number(row.date.slice(8, 10)) <= dayLimit
+      );
+      const total = variableRows.reduce((sum, row) => sum + Number(row.amount), 0);
+
+      if (!variableRows.length || total === 0) {
+        comment.textContent = "支出の記録がまだ少ないため、比較はこれからです。記録がたまると、自分に合った節約ポイントが見つかります。";
+        return;
+      }
+
+      let referenceTotal;
+      let referenceLabel;
+      if (isCurrentMonth) {
+        const previousRows = await getMonthTransactions(previousMonth(month));
+        if (!previousRows.length) {
+          comment.textContent = "支出の記録がまだ少ないため、比較はこれからです。記録がたまると、自分に合った節約ポイントが見つかります。";
+          return;
+        }
+        const [year, monthNumber] = month.split("-").map(Number);
+        const previousMonthDayLimit = Math.min(dayLimit, new Date(year, monthNumber - 1, 0).getDate());
+        referenceTotal = previousRows
+          .filter(row => row.type === "variable" && Number(row.date.slice(8, 10)) <= previousMonthDayLimit)
+          .reduce((sum, row) => sum + Number(row.amount), 0);
+        referenceLabel = "前月の同じ日まで";
+      } else {
+        referenceTotal = monthlyAverage;
+        referenceLabel = "表示中12か月の平均";
+      }
+
+      const categoryTotals = Object.fromEntries(variableCategories.map(category => [category, 0]));
+      variableRows.forEach(row => {
+        const category = Object.prototype.hasOwnProperty.call(categoryTotals, row.category)
+          ? row.category
+          : "その他";
+        categoryTotals[category] += Number(row.amount);
+      });
+      const [topCategory] = Object.entries(categoryTotals).sort((a, b) =>
+        b[1] - a[1] || variableCategories.indexOf(a[0]) - variableCategories.indexOf(b[0])
+      )[0];
+      const difference = total - referenceTotal;
+      const threshold = Math.max(100, referenceTotal * 0.05);
+      const periodLabel = isCurrentMonth ? "今月" : `${Number(month.slice(5, 7))}月`;
+
+      if (difference < -threshold) {
+        comment.textContent = `${periodLabel}の変動費は${referenceLabel}より${formatNumber(Math.round(Math.abs(difference)))}円少なめです。いいペースです。無理のない範囲で続けましょう。`;
+      } else if (difference > threshold) {
+        comment.textContent = `${periodLabel}の変動費は${referenceLabel}より${formatNumber(Math.round(difference))}円多めです。使いすぎと決めつけず、「${topCategory}」の内訳を見てみるのもよさそうです。`;
+      } else {
+        comment.textContent = `${periodLabel}の変動費は${referenceLabel}とほぼ同じです。「${topCategory}」が最も多いカテゴリーです。必要な支出なら気にしすぎず、見直せそうなところがあれば少しだけ工夫してみましょう。`;
+      }
+    }
+
     async function renderAll() {
       await renderTransactions();
       await renderVariable();
@@ -1202,6 +1263,7 @@
           plugins:{legend:{position:"bottom"}}
         }
       });
+      await renderAnalysisComment(month, transactions, monthlyAverage);
     }
 
     document.getElementById("transactionForm").addEventListener("submit", async event => {
