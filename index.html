@@ -117,6 +117,10 @@
       box-shadow: 0 3px 14px rgba(31,41,55,.04);
     }
     .card h2 { margin: 0 0 14px; font-size: 17px; }
+    .list-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+    .list-heading h2 { margin:0 0 14px; }
+    .sort-control { display:flex; align-items:center; gap:8px; margin-bottom:14px; white-space:nowrap; }
+    .sort-control select { width:auto; min-width:190px; min-height:40px; padding:7px 10px; font-size:14px; }
     .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
     input, select {
@@ -295,7 +299,17 @@
         </form>
       </div>
       <div class="card">
-        <h2>今月の取引</h2>
+        <div class="list-heading">
+          <h2>今月の取引</h2>
+          <label class="sort-control">並び替え
+            <select id="transactionSortOrder" aria-label="取引の並び替え">
+              <option value="date-desc">日付：降順（新しい順）</option>
+              <option value="date-asc">日付：昇順（古い順）</option>
+              <option value="amount-asc">金額：昇順（低い順）</option>
+              <option value="amount-desc">金額：降順（高い順）</option>
+            </select>
+          </label>
+        </div>
         <div id="transactionList"></div>
       </div>
     </section>
@@ -894,7 +908,14 @@
     }
 
     async function renderTransactions() {
-      const rows = (await getMonthTransactions()).sort((a,b) => b.date.localeCompare(a.date));
+      const sortOrder = document.getElementById("transactionSortOrder").value;
+      const [sortField, sortDirection] = sortOrder.split("-");
+      const rows = (await getMonthTransactions()).sort((a,b) => {
+        const comparison = sortField === "amount"
+          ? Number(a.amount) - Number(b.amount)
+          : a.date.localeCompare(b.date);
+        return sortDirection === "asc" ? comparison : -comparison;
+      });
       const el = document.getElementById("transactionList");
       if (!rows.length) {
         el.innerHTML = '<div class="empty">この月の取引はありません</div>';
@@ -1151,6 +1172,7 @@
       updateCategoryOptions(event.target.value);
     });
     document.getElementById("cancelEdit").addEventListener("click", resetForm);
+    document.getElementById("transactionSortOrder").addEventListener("change", renderTransactions);
     monthPicker.addEventListener("change", renderAll);
 
     document.querySelectorAll("nav button").forEach(button => {
