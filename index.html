@@ -161,6 +161,7 @@
     }
     .metric span { display: block; color: var(--muted); font-size: 13px; }
     .metric strong { display: block; margin-top: 5px; font-size: 21px; }
+    .metric-comparison { margin-top: 8px; font-weight: 700; }
     .balance { background: var(--primary); color: #fff; border-color: var(--primary); }
     .balance span { color: #dbeafe; }
     .table-wrap { overflow-x: auto; }
@@ -405,6 +406,18 @@
 
     function formatNumber(value) {
       return Number(value || 0).toLocaleString("ja-JP");
+    }
+
+    function renderMonthComparison(current, previous) {
+      const difference = current - previous;
+      const marker = difference > 0 ? "↑" : difference < 0 ? "↓" : "—";
+      const direction = difference > 0 ? "増加" : difference < 0 ? "減少" : "変化なし";
+      const amount = difference > 0
+        ? `+${formatNumber(difference)}`
+        : difference < 0
+          ? `-${formatNumber(Math.abs(difference))}`
+          : "0";
+      return `<span class="metric-comparison" aria-label="前月比 ${direction} ${amount}円">前月比 ${marker} ${amount}円</span>`;
     }
 
     function updateCategoryOptions(type, selectedCategory) {
@@ -894,8 +907,7 @@
       }
     }
 
-    function getMonthTransactions() {
-      const month = monthPicker.value;
+    function getMonthTransactions(month = monthPicker.value) {
       return db.transactions.where("date").between(`${month}-01`, `${month}-32`).toArray();
     }
 
@@ -1004,17 +1016,38 @@
 
     async function renderSummary() {
       const month = monthPicker.value;
-      const transactions = await getMonthTransactions();
+      const previous = previousMonth(month);
+      const [transactions, previousTransactions, fixedRows, previousFixedRows] = await Promise.all([
+        getMonthTransactions(month),
+        getMonthTransactions(previous),
+        db.fixedCosts.where("month").equals(month).toArray(),
+        db.fixedCosts.where("month").equals(previous).toArray()
+      ]);
       const income = transactions.filter(row => row.type === "income").reduce((sum,row) => sum + Number(row.amount), 0);
       const variable = transactions.filter(row => row.type === "variable").reduce((sum,row) => sum + Number(row.amount), 0);
-      const fixedRows = await db.fixedCosts.where("month").equals(month).toArray();
       const fixed = fixedRows.reduce((sum,row) => sum + Number(row.amount), 0);
       const balance = income - fixed - variable;
+      const previousIncome = previousTransactions.filter(row => row.type === "income").reduce((sum,row) => sum + Number(row.amount), 0);
+      const previousVariable = previousTransactions.filter(row => row.type === "variable").reduce((sum,row) => sum + Number(row.amount), 0);
+      const previousFixed = previousFixedRows.reduce((sum,row) => sum + Number(row.amount), 0);
+      const previousBalance = previousIncome - previousFixed - previousVariable;
       document.getElementById("summary").innerHTML = `
-        <div class="metric"><span>収入</span><strong>${formatNumber(income)}円</strong></div>
-        <div class="metric"><span>固定費</span><strong>${formatNumber(fixed)}円</strong></div>
-        <div class="metric"><span>変動費</span><strong>${formatNumber(variable)}円</strong></div>
-        <div class="metric balance"><span>残高</span><strong>${formatNumber(balance)}円</strong></div>
+        <div class="metric">
+          <span>収入</span><strong>${formatNumber(income)}円</strong>
+          ${renderMonthComparison(income, previousIncome)}
+        </div>
+        <div class="metric">
+          <span>固定費</span><strong>${formatNumber(fixed)}円</strong>
+          ${renderMonthComparison(fixed, previousFixed)}
+        </div>
+        <div class="metric">
+          <span>変動費</span><strong>${formatNumber(variable)}円</strong>
+          ${renderMonthComparison(variable, previousVariable)}
+        </div>
+        <div class="metric balance">
+          <span>残高</span><strong>${formatNumber(balance)}円</strong>
+          ${renderMonthComparison(balance, previousBalance)}
+        </div>
       `;
     }
 
