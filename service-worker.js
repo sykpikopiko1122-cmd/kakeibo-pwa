@@ -1,12 +1,11 @@
-const CACHE_NAME = "household-book-v2";
+const CACHE_NAME = "household-book-v3";
 const APP_SHELL = [
   "./index.html",
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./vendor/dexie.min.js",
-  "./vendor/chart.umd.min.js",
-  "./vendor/xlsx.full.min.js"
+  "./vendor/chart.umd.min.js"
 ];
 
 self.addEventListener("install", event => {
