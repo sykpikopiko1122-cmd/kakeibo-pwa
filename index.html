@@ -1136,9 +1136,12 @@
     };
 
     window.deleteFixedItem = async (id, index) => {
+      const fixedRow = document.querySelectorAll(".item-row")[index];
+      const itemNameInput = fixedRow && fixedRow.querySelector("[data-fixed-name]");
+      const itemName = itemNameInput ? itemNameInput.value.trim() : "";
+      if (!window.confirm(`固定費項目「${itemName || "この項目"}」を削除しますか？`)) return;
       if (id) await db.fixedCosts.delete(id);
-      const row = document.querySelectorAll(".item-row")[index];
-      if (row) row.remove();
+      if (fixedRow) fixedRow.remove();
       await saveFixedCosts();
       await renderFixed();
       await renderSummary();
