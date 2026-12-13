@@ -1,6 +1,16 @@
-const CACHE_NAME = "household-book-v4";
+const CACHE_NAME = "household-book-v5";
 const APP_SHELL = [
   "./index.html",
+  "./styles.css",
+  "./js/app.js",
+  "./js/analytics.js",
+  "./js/backup.js",
+  "./js/categories.js",
+  "./js/constants.js",
+  "./js/database.js",
+  "./js/fixed-costs.js",
+  "./js/transactions.js",
+  "./js/utils.js",
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
