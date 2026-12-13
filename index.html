@@ -238,8 +238,8 @@
                 <option value="income">収入</option>
               </select>
             </label>
-            <label id="categoryField">カテゴリー
-              <select id="category">
+            <label>カテゴリー
+              <select id="category" required>
                 <option>食費</option><option>外食費</option><option>日用品</option>
                 <option>娯楽</option><option>交際費</option><option>美容</option>
                 <option>交通費</option><option>その他</option>
@@ -319,6 +319,7 @@
 
     const fixedItems = ["家賃","スマホ","保険","SBI","薬","コンタクト","矯正","分割"];
     const variableCategories = ["食費","外食費","日用品","娯楽","交際費","美容","交通費","その他"];
+    const incomeCategories = ["給与","臨時収入"];
     const chartColors = ["#9ecae1","#c5b0d5","#a1d99b","#fdd0a2","#f2a2c2","#9edae5","#c7e9c0","#cbd5e1"];
     const monthPicker = document.getElementById("monthPicker");
     const dateInput = document.getElementById("date");
@@ -344,6 +345,18 @@
 
     function formatNumber(value) {
       return Number(value || 0).toLocaleString("ja-JP");
+    }
+
+    function updateCategoryOptions(type, selectedCategory) {
+      const categories = type === "income" ? incomeCategories : variableCategories;
+      const categorySelect = document.getElementById("category");
+      categorySelect.replaceChildren(...categories.map(category => {
+        const option = document.createElement("option");
+        option.value = category;
+        option.textContent = category;
+        return option;
+      }));
+      categorySelect.value = categories.includes(selectedCategory) ? selectedCategory : categories[0];
     }
 
     function normalizeBackupRecord(record, table, rowNumber) {
@@ -679,7 +692,9 @@
         <div class="list-item">
           <div>
             <div class="date">${row.date}</div>
-            <div class="category">${row.type === "income" ? "収入" : row.category}</div>
+            <div class="category">${row.type === "income"
+              ? (row.category ? `収入（${escapeHtml(row.category)}）` : "収入")
+              : escapeHtml(row.category)}</div>
           </div>
           <div>
             <div class="content">${escapeHtml(row.content || "（内容なし）")}</div>
@@ -864,7 +879,7 @@
       const record = {
         date: document.getElementById("date").value,
         type,
-        category: type === "variable" ? document.getElementById("category").value : "",
+        category: document.getElementById("category").value,
         amount: Number(document.getElementById("amount").value),
         content: document.getElementById("content").value.trim()
       };
@@ -881,10 +896,9 @@
       document.getElementById("cancelEdit").hidden = true;
       document.getElementById("date").value = today();
       document.getElementById("type").value = "variable";
-      document.getElementById("category").value = "食費";
+      updateCategoryOptions("variable", "食費");
       document.getElementById("amount").value = "";
       document.getElementById("content").value = "";
-      document.getElementById("categoryField").hidden = false;
     }
 
     window.editTransaction = async id => {
@@ -895,10 +909,9 @@
       document.getElementById("cancelEdit").hidden = false;
       document.getElementById("date").value = row.date;
       document.getElementById("type").value = row.type;
-      document.getElementById("category").value = row.category || "その他";
+      updateCategoryOptions(row.type, row.category || (row.type === "income" ? "給与" : "その他"));
       document.getElementById("amount").value = row.amount;
       document.getElementById("content").value = row.content || "";
-      document.getElementById("categoryField").hidden = row.type !== "variable";
       window.scrollTo({ top: 0, behavior:"smooth" });
     };
 
@@ -918,7 +931,7 @@
     };
 
     document.getElementById("type").addEventListener("change", event => {
-      document.getElementById("categoryField").hidden = event.target.value !== "variable";
+      updateCategoryOptions(event.target.value);
     });
     document.getElementById("cancelEdit").addEventListener("click", resetForm);
     monthPicker.addEventListener("change", renderAll);
