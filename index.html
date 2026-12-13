@@ -82,6 +82,11 @@
     .dialog-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
     .dialog-heading h2 { margin:0; font-size:18px; }
     .dialog-heading button { min-height:36px; padding:6px 10px; }
+    .usage-content { max-height:calc(80vh - 100px); overflow-y:auto; margin-top:12px; }
+    .usage-content h3 { margin:16px 0 6px; font-size:15px; }
+    .usage-content ul { margin:0; padding-left:20px; font-size:14px; line-height:1.6; }
+    .usage-content li+li { margin-top:4px; }
+    .usage-content p { margin:16px 0 0; color:var(--muted); font-size:13px; }
     .category-list { display:grid; gap:8px; margin:14px 0; }
     .category-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end; gap:8px; }
     .category-row-actions { display:flex; gap:6px; }
@@ -246,7 +251,7 @@
 <body>
   <header>
     <div class="header-inner">
-      <button type="button" class="menu-toggle" id="backupMenuToggle" aria-label="バックアップメニュー" aria-controls="backupMenu" aria-expanded="false"><span aria-hidden="true">☰</span></button>
+      <button type="button" class="menu-toggle" id="backupMenuToggle" aria-label="メニュー" aria-controls="backupMenu" aria-expanded="false"><span aria-hidden="true">☰</span></button>
       <h1>家計簿</h1>
       <div class="month-controls">
         <button type="button" class="month-nav-button" id="previousMonthButton" aria-label="前月へ">&lt;</button>
@@ -254,12 +259,13 @@
         <button type="button" class="month-nav-button" id="nextMonthButton" aria-label="翌月へ">&gt;</button>
       </div>
       <div class="backup-menu" id="backupMenu" hidden>
-        <h2>バックアップ</h2>
+        <h2>メニュー</h2>
         <div class="menu-actions">
           <button type="button" class="secondary" id="manageCategories">カテゴリー編集</button>
           <button type="button" class="secondary" id="exportJson">JSONでエクスポート</button>
           <button type="button" class="secondary" id="exportCsv">CSVでエクスポート</button>
           <button type="button" id="selectBackupFile">JSON / CSVから復元</button>
+          <button type="button" class="secondary" id="showUsage">使い方</button>
         </div>
         <input id="backupFile" type="file" accept=".json,.csv,application/json,text/csv" hidden>
         <div id="backupStatus" class="backup-status" role="status" aria-live="polite"></div>
@@ -285,6 +291,42 @@
       <button type="submit">追加</button>
     </form>
     <p id="categoryStatus" class="category-status" role="status" aria-live="polite"></p>
+  </dialog>
+
+  <dialog id="usageDialog" aria-labelledby="usageDialogTitle">
+    <div class="dialog-heading">
+      <h2 id="usageDialogTitle">使い方</h2>
+      <button type="button" class="secondary" id="closeUsageDialog">閉じる</button>
+    </div>
+    <div class="usage-content">
+      <h3>月を切り替える</h3>
+      <ul>
+        <li>画面右上の「＜」「＞」で前月・翌月へ移動できます。年月欄から月を直接選ぶこともできます。</li>
+        <li>選択した月は、取引一覧・集計・グラフ・固定費に反映されます。</li>
+      </ul>
+
+      <h3>取引を入力する</h3>
+      <ul>
+        <li>「入力」タブで日付、区分、カテゴリー、金額、内容を入力し、「登録」を押します。</li>
+        <li>収入は「給与」「臨時収入」から選びます。登録済みの取引は編集・削除できます。</li>
+        <li>今月の取引一覧は、日付または金額の昇順・降順で並べ替えできます。</li>
+      </ul>
+
+      <h3>各タブを見る</h3>
+      <ul>
+        <li>「変動費」では、カテゴリー別の週ごとの支出を確認できます。</li>
+        <li>「固定費」では、月ごとの項目と金額を管理します。入力を変更すると保存され、「前月からコピー」は選択中の月の固定費を前月の内容で置き換えます。</li>
+        <li>「収支」では、収入・固定費・変動費・残高とそれぞれの前月比を確認できます。</li>
+        <li>「推移」では、カテゴリー別支出と過去12か月の変動費を確認できます。</li>
+      </ul>
+
+      <h3>カテゴリーとバックアップ</h3>
+      <ul>
+        <li>メニューの「カテゴリー編集」から、変動費カテゴリーを追加・変更・削除できます。変更は過去の取引にも反映され、削除済みカテゴリーの取引は「その他」に集計されます。</li>
+        <li>JSONまたはCSVでデータをエクスポートできます。復元すると現在の取引・固定費・カテゴリー設定が置き換わるため、必要に応じて先にバックアップしてください。</li>
+      </ul>
+      <p>データはこのブラウザー内に保存されます。端末の変更や故障に備えて、定期的にバックアップしてください。</p>
+    </div>
   </dialog>
 
   <main>
@@ -1282,6 +1324,13 @@
       renderCategoryManager();
       setCategoryStatus("");
       document.getElementById("categoryDialog").showModal();
+    });
+    document.getElementById("showUsage").addEventListener("click", () => {
+      setBackupMenuOpen(false);
+      document.getElementById("usageDialog").showModal();
+    });
+    document.getElementById("closeUsageDialog").addEventListener("click", () => {
+      document.getElementById("usageDialog").close();
     });
     document.getElementById("closeCategoryDialog").addEventListener("click", () => {
       document.getElementById("categoryDialog").close();
