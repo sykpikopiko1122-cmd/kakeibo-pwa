@@ -12,7 +12,6 @@
   <title>家計簿</title>
   <script src="./vendor/dexie.min.js"></script>
   <script src="./vendor/chart.umd.min.js"></script>
-  <script src="./vendor/xlsx.full.min.js"></script>
   <style>
     :root {
       --bg: #f3f6fb;
@@ -155,9 +154,6 @@
     }
     .item-row button { background: #fee2e2; color: var(--danger); padding: 8px; }
     .empty { color: var(--muted); text-align: center; padding: 22px 10px; }
-    .import-status { margin-top: 12px; color: var(--muted); font-size: 14px; white-space: pre-line; }
-    .import-status.error { color: var(--danger); }
-    .import-preview { margin-top: 12px; font-size: 14px; }
     .list-item {
       display: grid;
       grid-template-columns: 80px 1fr auto;
@@ -217,7 +213,6 @@
           <button type="button" class="secondary" id="exportJson">JSONでエクスポート</button>
           <button type="button" class="secondary" id="exportCsv">CSVでエクスポート</button>
           <button type="button" id="selectBackupFile">JSON / CSVから復元</button>
-          <button type="button" class="secondary" id="openExcelImport">Excelから移行</button>
         </div>
         <input id="backupFile" type="file" accept=".json,.csv,application/json,text/csv" hidden>
         <div id="backupStatus" class="backup-status" role="status" aria-live="polite"></div>
@@ -262,18 +257,6 @@
       <div class="card">
         <h2>今月の取引</h2>
         <div id="transactionList"></div>
-      </div>
-      <div class="card" id="excelImportCard">
-        <h2>Excelデータ移行</h2>
-        <p>月別シートの収入（D〜E列）・固定費（A〜B列）・明細（P〜S列）を読み込み、このブラウザー内のIndexedDBへ取り込みます。「来月以降」の明細は対象外です。</p>
-        <label>Excelファイル（.xlsx / .xls）
-          <input id="excelFile" type="file" accept=".xlsx,.xls,.xlsm">
-        </label>
-        <div id="excelImportStatus" class="import-status" role="status" aria-live="polite"></div>
-        <div id="excelImportPreview" class="import-preview" hidden></div>
-        <div class="actions">
-          <button type="button" id="importExcel" disabled>IndexedDBへ取り込む</button>
-        </div>
       </div>
     </section>
 
@@ -341,7 +324,6 @@
     const dateInput = document.getElementById("date");
     let categoryChart;
     let monthlyChart;
-    let pendingExcelImport;
     let pendingBackupImport;
 
     function today() {
@@ -525,6 +507,60 @@
       }
     }
 
+    function parseCsvRows(text) {
+      const rows = [];
+      let row = [];
+      let field = "";
+      let inQuotes = false;
+      let closedQuote = false;
+
+      for (let index = 0; index < text.length; index += 1) {
+        const char = text[index];
+        if (inQuotes) {
+          if (char === '"') {
+            if (text[index + 1] === '"') {
+              field += '"';
+              index += 1;
+            } else {
+              inQuotes = false;
+              closedQuote = true;
+            }
+          } else {
+            field += char;
+          }
+          continue;
+        }
+
+        if (closedQuote && char !== "," && char !== "\r" && char !== "\n") {
+          throw new Error("CSVの引用符の後に不正な文字があります");
+        }
+        if (char === '"' && !closedQuote) {
+          if (field) throw new Error("CSVの引用符の位置が不正です");
+          inQuotes = true;
+        } else if (char === ",") {
+          row.push(field);
+          field = "";
+          closedQuote = false;
+        } else if (char === "\r" || char === "\n") {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = "";
+          closedQuote = false;
+          if (char === "\r" && text[index + 1] === "\n") index += 1;
+        } else {
+          field += char;
+        }
+      }
+
+      if (inQuotes) throw new Error("CSVの引用符が閉じられていません");
+      if (field || row.length || closedQuote) {
+        row.push(field);
+        rows.push(row);
+      }
+      return rows;
+    }
+
     async function parseBackupFile(file) {
       const extension = file.name.split(".").pop().toLowerCase();
       if (extension === "json") {
@@ -541,16 +577,7 @@
       }
 
       if (extension !== "csv") throw new Error("JSONまたはCSVファイルを選択してください");
-      let workbook;
-      try {
-        const text = (await file.text()).replace(/^\uFEFF/, "");
-        workbook = XLSX.read(text, { type: "string", raw: true });
-      } catch {
-        throw new Error("CSVファイルを読み取れません。形式を確認してください");
-      }
-      const sheet = workbook.Sheets[workbook.SheetNames[0]];
-      if (!sheet) throw new Error("CSVにデータがありません");
-      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "", blankrows: false });
+      const rows = parseCsvRows((await file.text()).replace(/^\uFEFF/, ""));
       const headers = (rows.shift() || []).map(value => String(value).trim().replace(/^\uFEFF/, ""));
       const requiredHeaders = ["recordType", "id", "date", "month", "type", "category", "item", "amount", "content", "sourceKey"];
       if (requiredHeaders.some(header => !headers.includes(header))) {
@@ -631,157 +658,6 @@
     function getMonthTransactions() {
       const month = monthPicker.value;
       return db.transactions.where("date").between(`${month}-01`, `${month}-32`).toArray();
-    }
-
-    function parseExcelDate(value) {
-      if (value instanceof Date && !Number.isNaN(value.getTime())) {
-        return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
-      }
-      if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-        return new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86400000).toISOString().slice(0, 10);
-      }
-      const match = String(value || "").trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-      if (!match) return "";
-      const [, year, month, day] = match;
-      const date = new Date(Number(year), Number(month) - 1, Number(day));
-      if (date.getFullYear() !== Number(year) || date.getMonth() !== Number(month) - 1 || date.getDate() !== Number(day)) return "";
-      return `${year}-${String(Number(month)).padStart(2, "0")}-${String(Number(day)).padStart(2, "0")}`;
-    }
-
-    function parseExcelAmount(value) {
-      if (typeof value === "number") return Number.isFinite(value) && value >= 0 ? value : null;
-      const text = String(value || "").replace(/[,\s¥円]/g, "");
-      if (!text) return null;
-      const amount = Number(text);
-      return Number.isFinite(amount) && amount >= 0 ? amount : null;
-    }
-
-    function normalizeFixedItem(value) {
-      const text = String(value || "").trim();
-      const knownItem = fixedItems.find(item => text.startsWith(item));
-      if (knownItem) return knownItem;
-      return text.replace(/^(.+[一-龯々])([ぁ-んァ-ヶー]+)$/u, "$1");
-    }
-
-    function parseExcelWorkbook(buffer, fileName) {
-      if (typeof XLSX === "undefined") throw new Error("Excel読み込みライブラリを読み込めませんでした");
-      const workbook = XLSX.read(buffer, { type: "array", cellDates: true });
-      const monthSheets = workbook.SheetNames.filter(name => /^\d{4}$/.test(name) && Number(name.slice(2)) >= 1 && Number(name.slice(2)) <= 12);
-      if (!monthSheets.length) throw new Error("YYMM形式（例: 2611）の月別シートが見つかりません");
-
-      const result = { transactions: [], fixedCosts: [], sheetCount: monthSheets.length, variableCount: 0, incomeCount: 0, excludedFuture: 0, mappedOther: 0, invalid: 0 };
-      monthSheets.forEach(sheetName => {
-        const month = `20${sheetName.slice(0, 2)}-${sheetName.slice(2)}`;
-        const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: true, defval: "", blankrows: true });
-        rows.forEach((row, index) => {
-          if (index < 2) return;
-
-          const item = normalizeFixedItem(row[0]);
-          const fixedAmount = parseExcelAmount(row[1]);
-          if (item && !item.startsWith("計") && fixedAmount !== null) {
-            result.fixedCosts.push({ month, item, amount: fixedAmount, sourceKey: `${fileName}\u001f${sheetName}\u001fA${index + 1}` });
-          }
-
-          if (String(row[3] || "").trim().startsWith("収入")) {
-            const income = parseExcelAmount(row[4]);
-            if (income !== null) {
-              result.transactions.push({
-                date: `${month}-01`,
-                type: "income",
-                category: "",
-                amount: income,
-                content: "月次収入（Excel集計）",
-                sourceKey: `${fileName}\u001f${sheetName}\u001fD${index + 1}`
-              });
-              result.incomeCount += 1;
-            }
-          }
-
-          const categoryText = String(row[15] || "").trim();
-          const dateValue = row[16];
-          const amountValue = row[17];
-          const content = String(row[18] || "").trim();
-          if (!categoryText && !dateValue && !amountValue && !content) return;
-          if (categoryText.includes("来月以降") || String(dateValue).includes("来月以降")) {
-            result.excludedFuture += 1;
-            return;
-          }
-
-          const date = parseExcelDate(dateValue);
-          const amount = parseExcelAmount(amountValue);
-          if (!date || amount === null) {
-            result.invalid += 1;
-            return;
-          }
-          const category = variableCategories.find(candidate => categoryText.startsWith(candidate));
-          if (!category) result.mappedOther += 1;
-          result.transactions.push({
-            date,
-            type: "variable",
-            category: category || "その他",
-            amount,
-            content,
-            sourceKey: `${fileName}\u001f${sheetName}\u001fP${index + 1}`
-          });
-          result.variableCount += 1;
-        });
-      });
-      return result;
-    }
-
-    function renderExcelPreview(result) {
-      const preview = document.getElementById("excelImportPreview");
-      const sample = result.transactions.slice(0, 5).map(row =>
-        `<li>${row.date} / ${escapeHtml(row.type === "income" ? "収入" : row.category)} / ${formatNumber(row.amount)}円${row.content ? ` / ${escapeHtml(row.content)}` : ""}</li>`
-      ).join("");
-      preview.innerHTML = `
-        <p>月別シート: ${result.sheetCount}枚 / 明細: ${result.variableCount}件 / 月収: ${result.incomeCount}件 / 固定費: ${result.fixedCosts.length}件</p>
-        <p>対象外（来月以降）: ${result.excludedFuture}件 / その他へ分類: ${result.mappedOther}件 / 金額未入力など除外: ${result.invalid}件</p>
-        ${sample ? `<p>明細プレビュー（先頭5件）</p><ul>${sample}</ul>` : ""}
-      `;
-      preview.hidden = false;
-    }
-
-    async function importExcelData() {
-      if (!pendingExcelImport) return;
-      const button = document.getElementById("importExcel");
-      const status = document.getElementById("excelImportStatus");
-      button.disabled = true;
-      status.classList.remove("error");
-      try {
-        const { transactions, fixedCosts } = pendingExcelImport;
-        const importedCounts = { transactions: 0, fixedCosts: 0, updatedTransactions: 0, updatedFixedCosts: 0 };
-        await db.transaction("rw", db.transactions, db.fixedCosts, async () => {
-          const existingTransactions = transactions.length
-            ? await db.transactions.where("sourceKey").anyOf(transactions.map(row => row.sourceKey)).toArray()
-            : [];
-          const existingFixedCosts = fixedCosts.length
-            ? await db.fixedCosts.where("sourceKey").anyOf(fixedCosts.map(row => row.sourceKey)).toArray()
-            : [];
-          const transactionIds = new Map(existingTransactions.map(row => [row.sourceKey, row.id]));
-          const fixedCostIds = new Map(existingFixedCosts.map(row => [row.sourceKey, row.id]));
-          importedCounts.updatedTransactions = existingTransactions.length;
-          importedCounts.updatedFixedCosts = existingFixedCosts.length;
-          importedCounts.transactions = transactions.length - existingTransactions.length;
-          importedCounts.fixedCosts = fixedCosts.length - existingFixedCosts.length;
-          if (transactions.length) {
-            await db.transactions.bulkPut(transactions.map(row => transactionIds.has(row.sourceKey) ? { ...row, id: transactionIds.get(row.sourceKey) } : row));
-          }
-          if (fixedCosts.length) {
-            await db.fixedCosts.bulkPut(fixedCosts.map(row => fixedCostIds.has(row.sourceKey) ? { ...row, id: fixedCostIds.get(row.sourceKey) } : row));
-          }
-        });
-        const dates = pendingExcelImport.transactions.map(row => row.date).sort();
-        if (dates.length) monthPicker.value = currentMonth(dates[dates.length - 1]);
-        await renderAll();
-        status.textContent = `取り込み完了: 明細 ${importedCounts.transactions}件追加・${importedCounts.updatedTransactions}件更新、固定費 ${importedCounts.fixedCosts}件追加・${importedCounts.updatedFixedCosts}件更新`;
-      } catch (error) {
-        console.error("Excel data import failed", error);
-        status.textContent = `取り込みに失敗しました: ${error.message}`;
-        status.classList.add("error");
-      } finally {
-        button.disabled = false;
-      }
     }
 
     async function renderAll() {
@@ -1145,39 +1021,6 @@
       }
     });
     document.getElementById("confirmBackupImport").addEventListener("click", restoreBackup);
-    document.getElementById("openExcelImport").addEventListener("click", () => {
-      setBackupMenuOpen(false);
-      document.querySelector('nav button[data-view="input"]').click();
-      document.getElementById("excelImportCard").scrollIntoView({ behavior: "smooth", block: "start" });
-    });
-
-    document.getElementById("excelFile").addEventListener("change", async event => {
-      const file = event.target.files[0];
-      const status = document.getElementById("excelImportStatus");
-      const preview = document.getElementById("excelImportPreview");
-      const button = document.getElementById("importExcel");
-      pendingExcelImport = null;
-      button.disabled = true;
-      preview.hidden = true;
-      status.classList.remove("error");
-      if (!file) {
-        status.textContent = "";
-        return;
-      }
-      status.textContent = "Excelを読み込んでいます…";
-      try {
-        pendingExcelImport = parseExcelWorkbook(await file.arrayBuffer(), file.name);
-        renderExcelPreview(pendingExcelImport);
-        const total = pendingExcelImport.transactions.length + pendingExcelImport.fixedCosts.length;
-        button.disabled = total === 0;
-        status.textContent = total ? "内容を確認してから取り込みを実行してください。" : "取り込めるデータがありません。";
-      } catch (error) {
-        console.error("Excel preview failed", error);
-        status.textContent = `読み込みに失敗しました: ${error.message}`;
-        status.classList.add("error");
-      }
-    });
-    document.getElementById("importExcel").addEventListener("click", importExcelData);
 
     monthPicker.value = currentMonth();
     dateInput.value = today();
