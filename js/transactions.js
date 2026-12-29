@@ -2,6 +2,8 @@ import { db, getMonthTransactions } from "./database.js";
 import { getVariableCategories, updateCategoryOptions } from "./categories.js";
 import { formatNumber, today, escapeHtml } from "./utils.js";
 
+let registrationMessageTimer;
+
 export async function renderTransactions(month) {
   const sortOrder = document.getElementById("transactionSortOrder").value;
   const [sortField, sortDirection] = sortOrder.split("-");
@@ -86,6 +88,16 @@ export function initializeTransactions({ renderAll }) {
     resetTransactionForm();
     monthPicker.value = record.date.slice(0, 7);
     await renderAll();
+    if (!id) {
+      const status = document.getElementById("transactionStatus");
+      window.clearTimeout(registrationMessageTimer);
+      status.textContent = "登録が完了しました。";
+      status.hidden = false;
+      registrationMessageTimer = window.setTimeout(() => {
+        status.hidden = true;
+        status.textContent = "";
+      }, 2000);
+    }
   });
 
   document.getElementById("type").addEventListener("change", event => {
