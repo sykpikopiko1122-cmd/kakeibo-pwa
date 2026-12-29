@@ -86,6 +86,10 @@ export async function renderVariable(month) {
   const weeklyMaxima = Array.from({ length: 5 }, (_, week) =>
     Math.max(...variableCategories.map(category => totals[category][week]))
   );
+  const weeklyTotals = Array.from({ length: 5 }, (_, week) =>
+    variableCategories.reduce((sum, category) => sum + totals[category][week], 0)
+  );
+  const monthlyTotal = weeklyTotals.reduce((sum, amount) => sum + amount, 0);
   let html = '<table><thead><tr><th>カテゴリ</th><th>1週</th><th>2週</th><th>3週</th><th>4週</th><th>5週</th><th>計</th></tr></thead><tbody>';
   variableCategories.forEach(category => {
     const sum = totals[category].reduce((a, b) => a + b, 0);
@@ -94,7 +98,7 @@ export async function renderVariable(month) {
       return `<td${isMax ? ' class="weekly-max" title="この週の最高額"' : ""}>${formatNumber(value)}</td>`;
     }).join("")}<td><strong>${formatNumber(sum)}</strong></td></tr>`;
   });
-  html += "</tbody></table>";
+  html += `<tr><th scope="row">合計</th>${weeklyTotals.map(amount => `<td><strong>${formatNumber(amount)}</strong></td>`).join("")}<td><strong>${formatNumber(monthlyTotal)}</strong></td></tr></tbody></table>`;
   document.getElementById("weeklyTable").innerHTML = html;
 }
 
@@ -218,7 +222,17 @@ export async function renderCharts(month) {
       responsive: true,
       maintainAspectRatio: false,
       scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true } },
-      plugins: { legend: { position: "bottom" } }
+      plugins: {
+        legend: { position: "bottom" },
+        tooltip: {
+          callbacks: {
+            footer: items => {
+              const monthIndex = items[0].dataIndex;
+              return `合計: ${formatNumber(monthlyTotals[monthIndex])}円`;
+            }
+          }
+        }
+      }
     }
   });
   await renderAnalysisComment(month, transactions, monthlyAverage);

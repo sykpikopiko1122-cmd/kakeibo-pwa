@@ -149,6 +149,7 @@
     button.danger { background: #fee2e2; color: var(--danger); }
     .actions { display: flex; gap: 8px; margin-top: 12px; }
     .actions button { flex: 1; }
+    .transaction-status { margin: 10px 0 0; color: var(--green); font-size: 13px; }
     .summary {
       display: grid;
       grid-template-columns: repeat(2, minmax(0,1fr));
